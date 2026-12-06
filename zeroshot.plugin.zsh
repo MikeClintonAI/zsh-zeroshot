@@ -69,7 +69,9 @@ _zeroshot_rewrite_string() {
   local pre inner post rewritten escaped
 
   # Match double-quoted segment: ... "text" ...
-  if [[ "$buf" =~ '^([^"]*")([^"]+)(".*)$' ]]; then
+  # Always replace with single-quoted form so AI output with backticks, $(...),
+  # or $VAR can NEVER trigger command substitution or variable expansion.
+  if [[ "$buf" =~ '^([^"]*)"([^"]+)"(.*)$' ]]; then
     pre="${match[1]}"
     inner="${match[2]}"
     post="${match[3]}"
@@ -79,8 +81,8 @@ _zeroshot_rewrite_string() {
     if [[ "$inner" != *$'\n'* ]]; then
       rewritten="${rewritten//$'\n'/ }"
     fi
-    escaped="${rewritten//\"/\\\"}"
-    printf '%s%s%s' "$pre" "$escaped" "$post"
+    escaped="${rewritten//\'/\'\\\'\'}"
+    printf "%s'%s'%s" "$pre" "$escaped" "$post"
     return 0
   fi
 

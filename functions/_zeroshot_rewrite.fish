@@ -51,12 +51,14 @@ function _zeroshot_rewrite --description "Rewrite quoted string or command buffe
         end
     end
 
-    # Rewrite double-quoted string in place if present, else entire buffer
-    set -l m (string match -r '^([^"]*")([^"]+)(".*)$' -- "$buf")
+    # Rewrite double-quoted string in place as a single-quoted literal via `string escape`
+    # so AI output containing $, (...), or backticks can never expand or execute.
+    set -l m (string match -r '^([^"]*)"([^"]+)"(.*)$' -- "$buf")
     if test (count $m) -eq 4
         set -l rewritten (printf '%s' "$m[3]" | $cmd $args 2>/dev/null | string collect | string trim)
         if test -n "$rewritten"
-            set -l escaped (string replace -a '"' '\"' -- (string replace -a \n ' ' -- "$rewritten"))
+            set -l oneline (string replace -a \n ' ' -- "$rewritten")
+            set -l escaped (string escape -- "$oneline")
             commandline -r -- "$m[2]$escaped$m[4]"
             commandline -f end-of-line repaint
         end
