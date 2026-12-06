@@ -61,97 +61,73 @@ _zeroshot_transform_text() {
   printf '%s' "$input" | "${reply[@]}" "${cmd_args[@]}" 2>/dev/null
 }
 
-# Helper: returns 0 if string has balanced quotes AND does NOT end with an odd number
-# of unescaped backslashes (which would escape the opening quote of the matched string).
-_zeroshot_prefix_safe() {
-  local s="$1"
-  local i=1 len=${#s} ch in_sq=0 in_dq=0 bs_run=0
-  while (( i <= len )); do
-    ch="${s[$i]}"
-    if (( in_sq )); then
-      bs_run=0
-      [[ "$ch" == "'" ]] && in_sq=0
-    elif (( in_dq )); then
-      if [[ "$ch" == '\' ]]; then
-        (( bs_run++ ))
-        (( i++ ))
-        continue
-      fi
-      bs_run=0
-      [[ "$ch" == '"' ]] && in_dq=0
-    else
-      if [[ "$ch" == '\' ]]; then
-        (( bs_run++ ))
-        (( i++ ))
-        continue
-      fi
-      if (( bs_run % 2 == 0 )); then
-        if [[ "$ch" == "'" ]]; then
-          in_sq=1
-        elif [[ "$ch" == '"' ]]; then
-          in_dq=1
-        fi
-      fi
-      bs_run=0
-    fi
-    (( i++ ))
-  done
-  (( in_sq == 0 && in_dq == 0 && bs_run % 2 == 0 ))
-}
-
-# Rewrites either the last top-level quoted string inside a command (e.g. git commit -m "...")
-# or the entire buffer if no top-level quoted string is present.
-# Always emits a single-quoted literal via ${(qq)...} so AI output containing apostrophes,
-# backticks, $(...), =(...), or $VAR can NEVER trigger command substitution or expansion.
+# Safe in-place rewriter for a strict, regular command-line sublanguage:
+#   LINE := SP* W0 (SP+ W)* SP+ (W "=")? STR (SP+ W)* SP*
+# Guarantees:
+#   1. The replacement is always exactly one inert single-quoted literal word.
+#   2. No other byte changes, and no other byte changes lexical role.
+#   3. The literal is always an argument, never the command word (no unquoted fallback).
+# Exit codes: 0 = rewritten (prints result), 1 = backend failed, 2 = buffer refused.
 _zeroshot_rewrite_string() {
-  local buf="$1"
-  local lens="${2:-$ZEROSHOT_LENS}"
-  local pre inner post rewritten quoted
+  emulate -L zsh
+  local buf="$1" lens="${2:-$ZEROSHOT_LENS}"
+  local dq='"' sq="'" bs='\' bt='`' dl='$'
+  REPLY=
 
-  # Match top-level double-quoted segment: ... "text" ...
-  if [[ "$buf" =~ '^([^"]*)"([^"]+)"(.*)$' ]] && _zeroshot_prefix_safe "${match[1]}"; then
-    pre="${match[1]}"
-    inner="${match[2]}"
-    post="${match[3]}"
-    rewritten="$(_zeroshot_transform_text "$inner" "$lens")" || return 1
-    [[ -z "$rewritten" ]] && return 1
-    if [[ "$inner" != *$'\n'* ]]; then
-      rewritten="${rewritten//$'\n'/ }"
-    fi
-    quoted="${(qq)rewritten}"
-    printf '%s%s%s' "$pre" "$quoted" "$post"
-    return 0
+  # Refuse control characters / multi-line buffers
+  [[ $buf == *[[:cntrl:]]* ]] && return 2
+
+  local pre=${buf%%[$dq$sq]*}
+  [[ $pre == $buf ]] && return 2
+
+  local q=${buf[${#pre}+1]} rest=${buf[${#pre}+2,-1]}
+  [[ $rest == *$q* ]] || return 2
+
+  local inner=${rest%%$q*} post=${rest#*$q}
+
+  # Strict safe character allowlist outside the single quoted argument (zero quotes, \, $, `, ;, |, &, <, >, (, ), #, ~, *, !)
+  [[ -z ${pre//[A-Za-z0-9 _.\/:=@+,-]/} && -z ${post//[A-Za-z0-9 _.\/:=@+,-]/} ]] || return 2
+  # Refuse =word (zsh expands leading = as command path)
+  [[ $pre == *' ='* || $pre == '='* || $post == *' ='* ]] && return 2
+
+  local p=${pre#"${pre%%[^ ]*}"}
+  local first=${p%% *}
+  # Require a command word (no leading -, no =) followed by whitespace, and pre ends in space or =
+  [[ $p == *' '* && $first == [A-Za-z0-9_./]* && $first != *=* && $pre == *[\ =] ]] || return 2
+  # post must be empty or start with a space (never glued onto the closing quote)
+  [[ -z $post || $post == ' '* ]] || return 2
+  # inner must contain at least one non-whitespace char
+  [[ -n ${inner//[[:space:]]/} ]] || return 2
+  # Double-quoted inner must not contain \, $, `, or !
+  if [[ $q == $dq ]]; then
+    [[ $inner == *[$bs$dl$bt!]* ]] && return 2
   fi
 
-  # Match top-level single-quoted segment: ... 'text' ...
-  if [[ "$buf" =~ "^([^']*)'([^']+)'(.*)$" ]] && _zeroshot_prefix_safe "${match[1]}"; then
-    pre="${match[1]}"
-    inner="${match[2]}"
-    post="${match[3]}"
-    rewritten="$(_zeroshot_transform_text "$inner" "$lens")" || return 1
-    [[ -z "$rewritten" ]] && return 1
-    if [[ "$inner" != *$'\n'* ]]; then
-      rewritten="${rewritten//$'\n'/ }"
-    fi
-    quoted="${(qq)rewritten}"
-    printf '%s%s%s' "$pre" "$quoted" "$post"
-    return 0
-  fi
+  local out
+  out=$(_zeroshot_transform_text "$inner" "$lens") || return 1
+  out=${out//[[:cntrl:]]/ }
+  out=${out#"${out%%[^ ]*}"}
+  out=${out%"${out##*[^ ]}"}
+  [[ -n $out ]] || return 1
+  # Prevent option smuggling (model turning prose into a flag like --amend)
+  [[ $out == -* && $inner != -* ]] && return 2
 
-  # Unquoted fallback: strict safe-character allowlist only; ANYTHING else (including =(...),
-  # $(...), backticks, quotes, newlines, redirections, etc.) is safely single-quoted via ${(qq)...}.
-  rewritten="$(_zeroshot_transform_text "$buf" "$lens")" || return 1
-  [[ -z "$rewritten" ]] && return 1
-  if [[ "$rewritten" =~ '^[A-Za-z0-9 .,!?:;_/@+-]+$' ]]; then
-    printf '%s' "$rewritten"
-  else
-    rewritten="${rewritten//$'\n'/ }"
-    printf '%s' "${(qq)rewritten}"
-  fi
+  # Explicit single-quote escaping (' -> '\''), independent of RC_QUOTES
+  REPLY="$pre'${out//$sq/$sq$bs$sq$sq}'$post"
+  printf '%s' "$REPLY"
+  return 0
 }
 
 zeroshot-rewrite-buffer() {
+  emulate -L zsh
   [[ -z "${BUFFER// /}" ]] && return 0
+
+  # Never mutate continuation lines (inside an open quote/construct from a prior line)
+  if [[ $CONTEXT != start || -n $PREBUFFER ]]; then
+    zle -M "Zero Shot: skipped on continuation line (use 'zs' pipe helpers for multi-line text)"
+    zle redisplay
+    return 0
+  fi
 
   local lens="$ZEROSHOT_LENS"
   # Auto-select commit-message lens when editing a `git commit` command
@@ -162,13 +138,17 @@ zeroshot-rewrite-buffer() {
   zle -M "Zero Shot: rewriting with '${lens}'..."
   zle -R
 
-  local updated
-  if updated="$(_zeroshot_rewrite_string "$BUFFER" "$lens")" && [[ -n "$updated" ]]; then
+  local updated rc
+  updated="$(_zeroshot_rewrite_string "$BUFFER" "$lens")"
+  rc=$?
+  if (( rc == 0 )) && [[ -n "$updated" ]]; then
     BUFFER="$updated"
     CURSOR=${#BUFFER}
     zle -M "Zero Shot: polished (${lens})"
+  elif (( rc == 2 )); then
+    zle -M "Zero Shot: skipped (place one quoted argument on a simple command, or pipe to 'zs')"
   else
-    zle -M "Zero Shot: rewrite skipped (check 'zs doctor' or set ZEROSHOT_LOCAL=1)"
+    zle -M "Zero Shot: rewrite failed (check 'zs doctor' or set ZEROSHOT_LOCAL=1)"
   fi
   zle redisplay
 }

@@ -24,7 +24,7 @@
 </div>
 <!-- zeroshot-brand-header:end -->
 
-**Zsh** (Oh-My-Zsh / Zinit / Zap / Antigen) and **Fish** (`fisher`) plugin for **[Zero Shot](https://zeroshot.now)** — press **`Ctrl-X Z`** anywhere at your prompt to rewrite quoted strings (like `git commit -m "rough msg"` or `gh pr create --body "..."`) or entire prompt buffers inline without leaving your terminal.
+**Zsh** (Oh-My-Zsh / Zinit / Zap / Antigen) and **Fish** (`fisher`) plugin for **[Zero Shot](https://zeroshot.now)** — press **`Ctrl-X Z`** anywhere at your prompt to rewrite quoted strings (like `git commit -m "rough msg"` or `gh pr create --body "..."`) inline without leaving your terminal (and pipe arbitrary prose through `zs` helpers).
 
 ```text
 $ git commit -m "ugh fixed that dumb retry loop bug"   <press Ctrl-X Z>
@@ -92,3 +92,13 @@ Automatically uses `zs` on `PATH` if installed (`brew install MikeClintonAI/tap/
 ## License
 
 MIT — see [LICENSE](./LICENSE).
+
+## Security Guarantees (Inline Prompt Rewriter)
+
+The `Ctrl-X Z` inline widget accepts only a strict, single-line command sublanguage containing **one quoted argument** (for example `git commit -m "..."`, `gh pr comment 5 --body '...'`, or `echo "..."`) and refuses everything else (leaving your prompt untouched; use `zs` pipe helpers for multi-line or unquoted prose):
+
+1. **Single inert literal:** The rewritten output is always emitted as exactly one explicitly single-quoted literal word (`'` → `'\''` in Zsh; `\` → `\\` and `'` → `\'` in Fish).
+2. **Zero lexical drift:** No other byte on the command line changes or changes lexical role; continuation lines (`$CONTEXT != start` / `$PREBUFFER`), multi-line buffers, nested quotes, command separators, and option smuggling (turning non-flag prose into `-...`) are refused.
+3. **Argument position only:** The literal is always placed in argument position, never command position (unquoted whole-buffer rewriting is intentionally disabled).
+
+*Non-goals:* Commands whose purpose is to execute a string argument (`eval`, `sh -c`, `ssh`, `sudo`, `watch`) or shell aliases that expand to unbalanced quotes.
