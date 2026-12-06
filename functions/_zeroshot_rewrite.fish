@@ -51,22 +51,45 @@ function _zeroshot_rewrite --description "Rewrite quoted string or command buffe
         end
     end
 
-    # Rewrite double-quoted string in place as a single-quoted literal via `string escape`
-    # so AI output containing $, (...), or backticks can never expand or execute.
+    # Helper: verify quote prefix has even counts of both single and double quotes
+    # (prevents splitting nested quotes like: echo 'it said "hello" ok')
     set -l m (string match -r '^([^"]*)"([^"]+)"(.*)$' -- "$buf")
     if test (count $m) -eq 4
-        set -l rewritten (printf '%s' "$m[3]" | $cmd $args 2>/dev/null | string collect | string trim)
-        if test -n "$rewritten"
-            set -l oneline (string replace -a \n ' ' -- "$rewritten")
-            set -l escaped (string escape -- "$oneline")
-            commandline -r -- "$m[2]$escaped$m[4]"
-            commandline -f end-of-line repaint
+        set -l sq_count (count (string match -a "'" -- "$m[2]"))
+        if test (math "$sq_count % 2") -eq 0
+            set -l rewritten (printf '%s' "$m[3]" | $cmd $args 2>/dev/null | string collect | string trim)
+            if test -n "$rewritten"
+                set -l oneline (string replace -a \n ' ' -- "$rewritten")
+                set -l escaped (string escape -- "$oneline")
+                commandline -r -- "$m[2]$escaped$m[4]"
+                commandline -f end-of-line repaint
+            end
+            return 0
         end
-        return 0
     end
 
+    set -l ms (string match -r "^([^']*)'([^']+)'(.*)\$" -- "$buf")
+    if test (count $ms) -eq 4
+        set -l dq_count (count (string match -a '"' -- "$ms[2]"))
+        if test (math "$dq_count % 2") -eq 0
+            set -l rewritten (printf '%s' "$ms[3]" | $cmd $args 2>/dev/null | string collect | string trim)
+            if test -n "$rewritten"
+                set -l oneline (string replace -a \n ' ' -- "$rewritten")
+                set -l escaped (string escape -- "$oneline")
+                commandline -r -- "$ms[2]$escaped$ms[4]"
+                commandline -f end-of-line repaint
+            end
+            return 0
+        end
+    end
+
+    # Unquoted fallback: escape output via `string escape` if it contains shell syntax
     set -l rewritten (printf '%s' "$buf" | $cmd $args 2>/dev/null | string collect | string trim)
     if test -n "$rewritten"
+        if string match -qr '[\$\(\);|&<>`\n]' -- "$rewritten"
+            set -l oneline (string replace -a \n ' ' -- "$rewritten")
+            set rewritten (string escape -- "$oneline")
+        end
         commandline -r -- "$rewritten"
         commandline -f end-of-line repaint
     end

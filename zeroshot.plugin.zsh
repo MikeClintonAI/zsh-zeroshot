@@ -61,33 +61,46 @@ _zeroshot_transform_text() {
   printf '%s' "$input" | "${reply[@]}" "${cmd_args[@]}" 2>/dev/null
 }
 
-# Rewrites either the last quoted string inside a command (e.g. git commit -m "...")
-# or the entire buffer if no quoted string is present.
+# Helper: returns 0 if string has balanced (even) single and double quotes outside escapes.
+_zeroshot_quotes_balanced() {
+  local s="$1"
+  local i=1 len=${#s} ch in_sq=0 in_dq=0
+  while (( i <= len )); do
+    ch="${s[$i]}"
+    if (( in_sq )); then
+      [[ "$ch" == "'" ]] && in_sq=0
+    elif (( in_dq )); then
+      if [[ "$ch" == '\' ]]; then
+        (( i++ ))
+      elif [[ "$ch" == '"' ]]; then
+        in_dq=0
+      fi
+    else
+      if [[ "$ch" == '\' ]]; then
+        (( i++ ))
+      elif [[ "$ch" == "'" ]]; then
+        in_sq=1
+      elif [[ "$ch" == '"' ]]; then
+        in_dq=1
+      fi
+    fi
+    (( i++ ))
+  done
+  (( in_sq == 0 && in_dq == 0 ))
+}
+
+# Rewrites either the last top-level quoted string inside a command (e.g. git commit -m "...")
+# or the entire buffer if no top-level quoted string is present.
+# Always emits a single-quoted literal via ${(qq)...} so AI output containing apostrophes,
+# backticks, $(...), or $VAR can NEVER trigger command substitution or variable expansion.
 _zeroshot_rewrite_string() {
   local buf="$1"
   local lens="${2:-$ZEROSHOT_LENS}"
-  local pre inner post rewritten escaped
+  local pre inner post rewritten quoted
 
-  # Match double-quoted segment: ... "text" ...
-  # Always replace with single-quoted form so AI output with backticks, $(...),
-  # or $VAR can NEVER trigger command substitution or variable expansion.
-  if [[ "$buf" =~ '^([^"]*)"([^"]+)"(.*)$' ]]; then
-    pre="${match[1]}"
-    inner="${match[2]}"
-    post="${match[3]}"
-    rewritten="$(_zeroshot_transform_text "$inner" "$lens")" || return 1
-    [[ -z "$rewritten" ]] && return 1
-    # Keep single line for shell flags when input was single-line
-    if [[ "$inner" != *$'\n'* ]]; then
-      rewritten="${rewritten//$'\n'/ }"
-    fi
-    escaped="${rewritten//\'/\'\\\'\'}"
-    printf "%s'%s'%s" "$pre" "$escaped" "$post"
-    return 0
-  fi
-
-  # Match single-quoted segment: ... 'text' ...
-  if [[ "$buf" =~ "^([^']*')([^']+)('.*)$" ]]; then
+  # Match top-level double-quoted segment: ... "text" ...
+  # Only match if `pre` has balanced quotes (prevents splitting nested quotes like echo 'say "hi" ok').
+  if [[ "$buf" =~ '^([^"]*)"([^"]+)"(.*)$' ]] && _zeroshot_quotes_balanced "${match[1]}"; then
     pre="${match[1]}"
     inner="${match[2]}"
     post="${match[3]}"
@@ -96,15 +109,35 @@ _zeroshot_rewrite_string() {
     if [[ "$inner" != *$'\n'* ]]; then
       rewritten="${rewritten//$'\n'/ }"
     fi
-    escaped="${rewritten//\'/\'\\\'\'}"
-    printf '%s%s%s' "$pre" "$escaped" "$post"
+    quoted="${(qq)rewritten}"
+    printf '%s%s%s' "$pre" "$quoted" "$post"
     return 0
   fi
 
-  # Fallback: rewrite entire buffer
+  # Match top-level single-quoted segment: ... 'text' ...
+  if [[ "$buf" =~ "^([^']*)'([^']+)'(.*)$" ]] && _zeroshot_quotes_balanced "${match[1]}"; then
+    pre="${match[1]}"
+    inner="${match[2]}"
+    post="${match[3]}"
+    rewritten="$(_zeroshot_transform_text "$inner" "$lens")" || return 1
+    [[ -z "$rewritten" ]] && return 1
+    if [[ "$inner" != *$'\n'* ]]; then
+      rewritten="${rewritten//$'\n'/ }"
+    fi
+    quoted="${(qq)rewritten}"
+    printf '%s%s%s' "$pre" "$quoted" "$post"
+    return 0
+  fi
+
+  # Unquoted fallback: never leave live shell expansion/command syntax in the prompt buffer.
   rewritten="$(_zeroshot_transform_text "$buf" "$lens")" || return 1
   [[ -z "$rewritten" ]] && return 1
-  printf '%s' "$rewritten"
+  if [[ "$rewritten" == *'`'* || "$rewritten" == *'$('* || "$rewritten" == *'${'* || "$rewritten" == *';'* || "$rewritten" == *'|'* || "$rewritten" == *'&'* || "$rewritten" == *'>'* || "$rewritten" == *'<'* || "$rewritten" == *$'\n'* ]]; then
+    rewritten="${rewritten//$'\n'/ }"
+    printf '%s' "${(qq)rewritten}"
+  else
+    printf '%s' "$rewritten"
+  fi
 }
 
 zeroshot-rewrite-buffer() {
