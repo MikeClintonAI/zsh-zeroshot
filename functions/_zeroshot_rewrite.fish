@@ -127,7 +127,7 @@ function _zeroshot_rewrite
     end
 
     set -l updated (_zeroshot_rewrite_string "$buf" "" | string collect)
-    set -l rc $status
+    set -l rc $pipestatus[1]
     if test "$rc" -eq 0; and test -n "$updated"
         commandline -r -- "$updated"
         commandline -f end-of-line repaint
