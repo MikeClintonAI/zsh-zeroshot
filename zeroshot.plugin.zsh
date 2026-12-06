@@ -61,46 +61,55 @@ _zeroshot_transform_text() {
   printf '%s' "$input" | "${reply[@]}" "${cmd_args[@]}" 2>/dev/null
 }
 
-# Helper: returns 0 if string has balanced (even) single and double quotes outside escapes.
-_zeroshot_quotes_balanced() {
+# Helper: returns 0 if string has balanced quotes AND does NOT end with an odd number
+# of unescaped backslashes (which would escape the opening quote of the matched string).
+_zeroshot_prefix_safe() {
   local s="$1"
-  local i=1 len=${#s} ch in_sq=0 in_dq=0
+  local i=1 len=${#s} ch in_sq=0 in_dq=0 bs_run=0
   while (( i <= len )); do
     ch="${s[$i]}"
     if (( in_sq )); then
+      bs_run=0
       [[ "$ch" == "'" ]] && in_sq=0
     elif (( in_dq )); then
       if [[ "$ch" == '\' ]]; then
+        (( bs_run++ ))
         (( i++ ))
-      elif [[ "$ch" == '"' ]]; then
-        in_dq=0
+        continue
       fi
+      bs_run=0
+      [[ "$ch" == '"' ]] && in_dq=0
     else
       if [[ "$ch" == '\' ]]; then
+        (( bs_run++ ))
         (( i++ ))
-      elif [[ "$ch" == "'" ]]; then
-        in_sq=1
-      elif [[ "$ch" == '"' ]]; then
-        in_dq=1
+        continue
       fi
+      if (( bs_run % 2 == 0 )); then
+        if [[ "$ch" == "'" ]]; then
+          in_sq=1
+        elif [[ "$ch" == '"' ]]; then
+          in_dq=1
+        fi
+      fi
+      bs_run=0
     fi
     (( i++ ))
   done
-  (( in_sq == 0 && in_dq == 0 ))
+  (( in_sq == 0 && in_dq == 0 && bs_run % 2 == 0 ))
 }
 
 # Rewrites either the last top-level quoted string inside a command (e.g. git commit -m "...")
 # or the entire buffer if no top-level quoted string is present.
 # Always emits a single-quoted literal via ${(qq)...} so AI output containing apostrophes,
-# backticks, $(...), or $VAR can NEVER trigger command substitution or variable expansion.
+# backticks, $(...), =(...), or $VAR can NEVER trigger command substitution or expansion.
 _zeroshot_rewrite_string() {
   local buf="$1"
   local lens="${2:-$ZEROSHOT_LENS}"
   local pre inner post rewritten quoted
 
   # Match top-level double-quoted segment: ... "text" ...
-  # Only match if `pre` has balanced quotes (prevents splitting nested quotes like echo 'say "hi" ok').
-  if [[ "$buf" =~ '^([^"]*)"([^"]+)"(.*)$' ]] && _zeroshot_quotes_balanced "${match[1]}"; then
+  if [[ "$buf" =~ '^([^"]*)"([^"]+)"(.*)$' ]] && _zeroshot_prefix_safe "${match[1]}"; then
     pre="${match[1]}"
     inner="${match[2]}"
     post="${match[3]}"
@@ -115,7 +124,7 @@ _zeroshot_rewrite_string() {
   fi
 
   # Match top-level single-quoted segment: ... 'text' ...
-  if [[ "$buf" =~ "^([^']*)'([^']+)'(.*)$" ]] && _zeroshot_quotes_balanced "${match[1]}"; then
+  if [[ "$buf" =~ "^([^']*)'([^']+)'(.*)$" ]] && _zeroshot_prefix_safe "${match[1]}"; then
     pre="${match[1]}"
     inner="${match[2]}"
     post="${match[3]}"
@@ -129,14 +138,15 @@ _zeroshot_rewrite_string() {
     return 0
   fi
 
-  # Unquoted fallback: never leave live shell expansion/command syntax in the prompt buffer.
+  # Unquoted fallback: strict safe-character allowlist only; ANYTHING else (including =(...),
+  # $(...), backticks, quotes, newlines, redirections, etc.) is safely single-quoted via ${(qq)...}.
   rewritten="$(_zeroshot_transform_text "$buf" "$lens")" || return 1
   [[ -z "$rewritten" ]] && return 1
-  if [[ "$rewritten" == *'`'* || "$rewritten" == *'$('* || "$rewritten" == *'${'* || "$rewritten" == *';'* || "$rewritten" == *'|'* || "$rewritten" == *'&'* || "$rewritten" == *'>'* || "$rewritten" == *'<'* || "$rewritten" == *$'\n'* ]]; then
+  if [[ "$rewritten" =~ '^[A-Za-z0-9 .,!?:;_/@+-]+$' ]]; then
+    printf '%s' "$rewritten"
+  else
     rewritten="${rewritten//$'\n'/ }"
     printf '%s' "${(qq)rewritten}"
-  else
-    printf '%s' "$rewritten"
   fi
 }
 
