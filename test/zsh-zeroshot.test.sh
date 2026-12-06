@@ -203,7 +203,7 @@ if [ -n "$FISH_CLI" ] && [ -x "$FISH_CLI" ]; then
     set -gx MOCK_RESPONSE "--amend"
     assert_refuse 'git commit -m "fix auth"'
 
-    set -l payload "Don't break (touch $TEST_TMP_DIR/fpwn1) or \$(touch $TEST_TMP_DIR/fpwn2); touch $TEST_TMP_DIR/fpwn3 \\end\\"
+    set -g payload "Don't break (touch $TEST_TMP_DIR/fpwn1) or \$(touch $TEST_TMP_DIR/fpwn2); touch $TEST_TMP_DIR/fpwn3 \\end\\"
     set -gx MOCK_RESPONSE "$payload"
     set -l rewritten (_zeroshot_rewrite_string 'git commit -m "fix"' commit-message | string collect)
     eval "function verify_fish_argv; test (count \$argv) -eq 4; and test \"\$argv[4]\" = \"\$payload\"; end; verify_fish_argv $rewritten"; or begin; echo "FAIL: fish argv mismatch" >&2; exit 1; end
