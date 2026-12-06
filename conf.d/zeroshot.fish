@@ -1,5 +1,5 @@
 # zsh-zeroshot Fish shell integration (fisher install MikeClintonAI/zsh-zeroshot)
-# Binds Ctrl-X Z to rewrite quoted strings or prompt buffers inline via Zero Shot.
+# Binds Ctrl-X Z to rewrite quoted strings (quoted command arguments) inline via Zero Shot.
 
 status is-interactive; or exit 0
 

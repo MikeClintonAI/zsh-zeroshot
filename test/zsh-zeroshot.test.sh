@@ -74,6 +74,9 @@ ZEROSHOT_BIN="$MOCK_ZS" TEST_ROOT_DIR="$ROOT_DIR" TEST_TMP_DIR="$TMP_DIR" zsh -e
   assert_refuse 'echo =ls "hello"'
   assert_refuse $'echo "line1\nline2"'
   assert_refuse 'echo "   "'
+  assert_refuse 'time "show me the log"'
+  assert_refuse 'exec "whoami"'
+  assert_refuse 'command "whoami"'
 
   # Backend failure returns 1
   MOCK_EXIT=1 _zeroshot_rewrite_string 'git commit -m "fix"' polish >/dev/null && { echo "FAIL backend exit 1"; exit 1; } || [[ $? -eq 1 ]]
@@ -140,6 +143,14 @@ def drain(wait=0.3):
 drain(0.6)
 # Start an unclosed double quote, press Enter (now on continuation line with PREBUFFER set),
 # type a tempting single-quoted command, trigger Ctrl-X Z, close the quote, press Enter!
+# Positive control: trigger Ctrl-X Z on a valid single-line command and verify it rewrites & prints payload literally
+pos_out = os.path.join(tmp_dir, "pty_pos_ok")
+os.write(master, b'echo "hello"\x18z\r')
+pos_buf = drain(0.8)
+assert b"$(touch " in pos_buf, f"FAIL: PTY positive control did not trigger Ctrl-X Z rewrite! output={pos_buf!r}"
+assert not os.path.exists(marker), f"FAIL: PTY positive control executed payload!"
+
+# Negative check: open double quote onto continuation line (PREBUFFER set) MUST refuse Ctrl-X Z
 os.write(master, b'echo "open\r')
 drain(0.3)
 os.write(master, b'git commit -m "inner"\x18z"\r')
@@ -150,7 +161,7 @@ proc.wait(timeout=5)
 os.close(master)
 
 assert not os.path.exists(marker), f"FAIL: PTY continuation-line injection created {marker}!"
-print("PASS: zsh interactive PTY continuation-line refusal test")
+print("PASS: zsh interactive PTY positive-control + continuation-line refusal test")
 PY
 
 # 4. Fish test suite (runs if fish CLI binary is available)
@@ -161,7 +172,7 @@ if [ -n "$FISH_CLI" ] && [ -x "$FISH_CLI" ]; then
 
     function assert_accept --argument-names buf expected
       set -l out (_zeroshot_rewrite_string "$buf" polish | string collect)
-      set -l rc $status
+      set -l rc $pipestatus[1]
       if test "$rc" -ne 0; or test "$out" != "$expected"
         echo "FAIL fish accept: buf=[$buf] rc=$rc got=[$out] want=[$expected]" >&2
         exit 1
@@ -170,7 +181,7 @@ if [ -n "$FISH_CLI" ] && [ -x "$FISH_CLI" ]; then
 
     function assert_refuse --argument-names buf
       set -l out (_zeroshot_rewrite_string "$buf" polish | string collect)
-      set -l rc $status
+      set -l rc $pipestatus[1]
       if test "$rc" -ne 2
         echo "FAIL fish refuse: buf=[$buf] expected rc=2 got rc=$rc out=[$out]" >&2
         exit 1
@@ -186,6 +197,8 @@ if [ -n "$FISH_CLI" ] && [ -x "$FISH_CLI" ]; then
     assert_refuse 'echo "" "a\\" '\''msg'\'' "'
     assert_refuse 'echo "bump $VERSION"'
     assert_refuse (printf 'echo "line1\nline2"')
+    assert_refuse 'time "show me the log"'
+    assert_refuse 'command "whoami"'
 
     set -gx MOCK_RESPONSE "--amend"
     assert_refuse 'git commit -m "fix auth"'

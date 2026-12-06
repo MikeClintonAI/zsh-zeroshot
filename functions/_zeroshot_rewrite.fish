@@ -74,6 +74,11 @@ function _zeroshot_rewrite_string --argument-names buf lens
     end
 
     set -l pre "$m[2]"
+    set -l first (string trim -- "$pre" | string split -m1 ' ')[1]
+    switch "$first"
+        case command builtin exec not and or time begin
+            return 2
+    end
     set -l inner "$m[3]"
     set -l post "$m[4]"
 

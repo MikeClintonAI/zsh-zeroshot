@@ -94,6 +94,10 @@ _zeroshot_rewrite_string() {
   local first=${p%% *}
   # Require a command word (no leading -, no =) followed by whitespace, and pre ends in space or =
   [[ $p == *' '* && $first == [A-Za-z0-9_./]* && $first != *=* && $pre == *[\ =] ]] || return 2
+  # Refuse shell prefix keywords whose argument can itself be executed as a command word
+  case "$first" in
+    time|exec|command|builtin|nocorrect|noglob|coproc|repeat) return 2 ;;
+  esac
   # post must be empty or start with a space (never glued onto the closing quote)
   [[ -z $post || $post == ' '* ]] || return 2
   # inner must contain at least one non-whitespace char

@@ -28,7 +28,7 @@
 
 ```text
 $ git commit -m "ugh fixed that dumb retry loop bug"   <press Ctrl-X Z>
-$ git commit -m "fix(http): resolve infinite retry loop on timeout"
+$ git commit -m 'fix(http): resolve infinite retry loop on timeout'
 ```
 
 ## Install (Zsh)
@@ -71,7 +71,7 @@ fisher install MikeClintonAI/zsh-zeroshot
 
 | Shortcut | Action |
 |---|---|
-| **`Ctrl-X Z`** (`^Xz`) | Rewrite quoted string inside current command (or entire prompt buffer) in-place |
+| **`Ctrl-X Z`** (`^Xz`) | Rewrite quoted string inside current command (single quoted command argument) in-place |
 | **`Ctrl-X L`** (`^Xl`) | Pick active lens from all 996 Zero Shot lenses via `fzf` (Zsh) |
 
 > **Smart Git Commit Detection:** When your buffer starts with `git commit` and `ZEROSHOT_LENS` is at the default `polish`, `Ctrl-X Z` automatically applies the `commit-message` lens!
